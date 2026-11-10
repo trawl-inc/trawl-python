@@ -4,10 +4,11 @@
 [![Python](https://img.shields.io/pypi/pyversions/trawl-api)](https://pypi.org/project/trawl-api/)
 
 The official Python client for [trawl](https://trawl.dev), an
-[eBay sold items API](https://trawl.dev/apis/ebay). Search 400+ million completed eBay sales
-on the US and UK marketplaces and get each one back as typed Python objects: final price,
-sale date, condition, shipping, seller, item specifics, images and description. One API key,
-no proxies, no HTML parsing, no browser to run.
+[eBay sold items API](https://trawl.dev/apis/ebay). Search half a billion completed eBay
+sales on the US and UK marketplaces and get each one back as typed Python objects: final
+price, sale date, condition, shipping, seller, item specifics, images and description. One
+API key, no proxies, no HTML parsing, no browser to run. Trading cards have their own
+catalog: find a card, then read its sales by grade.
 
 ```bash
 pip install trawl-api
@@ -49,6 +50,10 @@ sold listing, with no trawl account.
 | `client.ebay.sold(query, ...)` | Sold listings matching a query, newest first, up to 2,000 in one response | 1 credit per page of 100 results (2 with `details=True`); free when nothing matches |
 | `client.ebay.item(item_id)` | One sold listing in full: specifics, seller, every image, description, recorded sales | 1 credit |
 | `client.ebay.categories(query)` | eBay categories by name or id, for the `category` filter | 1 credit; free when nothing matches |
+| `client.cards.search(query, ...)` | Trading cards in the catalog by name, number or set, each with its id | 1 credit; free when nothing matches |
+| `client.cards.sets(query)` | The catalog's sets, newest first | 1 credit; free when nothing matches |
+| `client.cards.sold(card, ...)` | One card's sold listings, with every `sold()` filter | 1 credit per page of 100 results (2 with `details=True`); free when nothing matches |
+| `client.health()` | Whether the API is up, and how current its data is | free |
 
 The full parameter and field reference is at [trawl.dev/docs](https://trawl.dev/docs).
 
@@ -115,6 +120,81 @@ sold = client.ebay.sold(
     attr={"Set": "Base Set", "Grade": ["9", "10"]},  # Grade 9 or 10, from Base Set
 )
 ```
+
+### More than 2,000 results
+
+One call returns up to 2,000 results (`max_pages=20`). A full response carries a
+`next_cursor`: send it back as `cursor` on the same search for the next pages, until it is
+`None`. A category on its own is a search too: pass `None` as the query for every sale in it.
+
+```python
+cursor = None
+while True:
+    sold = client.ebay.sold(
+        None, category=183454, date_from="2026-10-01", max_pages=20, cursor=cursor
+    )
+    for listing in sold.results:
+        print(listing.sale_price, listing.title)
+    cursor = sold.next_cursor
+    if cursor is None:
+        break
+```
+
+Keep the search the same between calls; only `max_pages` may change. Each call costs 1 credit
+per page returned, and the empty call that ends a walk is free.
+
+### Graded cards and coins
+
+`grader`, `grade` and `graded` filter on the slab in the listing's condition line, and each
+result whose details are available carries `grading`:
+
+```python
+sold = client.ebay.sold("charizard base set", grader=["PSA", "CGC"], grade=10)
+for listing in sold.results:
+    if listing.grading:
+        print(listing.grading.grader, listing.grading.grade, listing.sale_price)
+
+raw = client.ebay.sold("charizard base set", graded=False)  # raw cards only
+```
+
+### Price a trading card
+
+The Cards API is a catalog of trading cards (Pokémon in English so far), and each card's eBay
+sales by its id: the search is written from the catalog, so a title has to name the card and
+its number, not just the character.
+
+```python
+from statistics import median
+
+from trawl_api import Trawl
+
+client = Trawl()
+
+found = client.cards.search("charizard 4/102")  # the number with the set size: one card
+card = found.cards[0]
+print(card.id, card.name, card.set.name)  # base1-4 Charizard Base Set
+
+sales = client.cards.sold(card.id, grader="PSA", grade=10, max_pages=2)
+prices = [sale.sale_price for sale in sales.results]
+print(f"{len(prices)} PSA 10 sales, median {median(prices):.2f} {sales.currency}")
+print(sales.match.name, sales.match.printed_total)  # what a title needed to count
+```
+
+`cards.sold()` takes every `sold()` filter, `cursor` included. Narrow it with `exclude` when a
+printing should not count (`exclude=["shadowless"]`). `client.cards.sets()` lists every set,
+and `cards.search(set="base1", number=4)` or `cards.search(id="base1-4")` find a card without
+its name.
+
+### Check the API is up
+
+```python
+health = client.health()  # or health(category=183454) for one category
+print(health.ok, health.products["ebay"].last_sale_seconds_ago)
+```
+
+Free: no credits, not counted as usage, and it still answers when the month's credits are
+spent. When a product is down it comes back with `ok` False rather than raising, so a monitor
+can say which one.
 
 ### Export sold listings to CSV or pandas
 
@@ -237,7 +317,8 @@ from trawl_api import AsyncTrawl
 async def main():
     async with AsyncTrawl() as client:
         sold = await client.ebay.sold("iphone 15 pro 256gb")
-        print(sold.count)
+        cards = await client.cards.search("charizard 4/102")
+        print(sold.count, cards.cards[0].id)
 
 
 asyncio.run(main())

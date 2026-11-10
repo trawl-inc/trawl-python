@@ -2,97 +2,85 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from datetime import date, datetime
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Sequence
+from datetime import date
+from typing import TYPE_CHECKING
 
 from ._models import CategoriesResponse, Item, SoldResponse
+from ._params import (
+    AttrFilter,
+    Condition,
+    Grade,
+    Params,
+    Site,
+    filter_params,
+    joined,
+    optional,
+)
 
 if TYPE_CHECKING:
     from ._client import AsyncTrawl, Trawl
 
-Site = Literal["EBAY_US", "EBAY_GB"]
-Condition = Literal["new", "used", "parts", "other"]
-AttrFilter = Mapping[str, "str | Sequence[str]"] | Sequence[str] | str
+__all__ = ["AsyncEbay", "AttrFilter", "Condition", "Ebay", "Grade", "Site"]
 
 _PREFIX = "/ebay/v1"
-_Params = list[tuple[str, str]]
-
-
-def _day(value: date | str) -> str:
-    if isinstance(value, datetime):
-        return value.date().isoformat()
-    if isinstance(value, date):
-        return value.isoformat()
-    return value
-
-
-def _joined(value: str | Sequence[str]) -> str:
-    return value if isinstance(value, str) else ",".join(value)
-
-
-def _attr_params(attr: AttrFilter) -> _Params:
-    # The API takes one attr=Key:Value per filter, the parameter repeated.
-    if isinstance(attr, str):
-        return [("attr", attr)]
-    if isinstance(attr, Mapping):
-        params: _Params = []
-        for key, value in attr.items():
-            for one in [value] if isinstance(value, str) else value:
-                params.append(("attr", f"{key}:{one}"))
-        return params
-    return [("attr", one) for one in attr]
 
 
 def _sold_params(
-    query: str,
+    query: str | None,
     exclude: str | Sequence[str] | None,
     site: Site | None,
     category: str | int | None,
     condition: Condition | Sequence[Condition] | None,
     attr: AttrFilter | None,
+    grader: str | Sequence[str] | None,
+    grade: Grade | Sequence[Grade] | None,
+    graded: bool | None,
     min_price: float | None,
     max_price: float | None,
     date_from: date | str | None,
     date_to: date | str | None,
     max_pages: int | None,
     details: bool,
-) -> _Params:
-    params: _Params = [("query", query)]
+    cursor: str | None,
+) -> Params:
+    # A category alone is a search (every sale in it, newest first), so an empty
+    # query is left out rather than sent; the API says when one is required.
+    params: Params = optional("query", query)
     if exclude:
-        params.append(("exclude", _joined(exclude)))
+        params.append(("exclude", joined(exclude)))
     if site:
         params.append(("site", site))
     if category is not None:
         params.append(("category", str(category)))
-    if condition:
-        params.append(("condition", _joined(condition)))
-    if attr:
-        params.extend(_attr_params(attr))
-    if min_price is not None:
-        params.append(("min_price", str(min_price)))
-    if max_price is not None:
-        params.append(("max_price", str(max_price)))
-    if date_from is not None:
-        params.append(("date_from", _day(date_from)))
-    if date_to is not None:
-        params.append(("date_to", _day(date_to)))
-    if max_pages is not None:
-        params.append(("max_pages", str(max_pages)))
-    if details:
-        params.append(("details", "1"))
+    params.extend(
+        filter_params(
+            condition,
+            attr,
+            grader,
+            grade,
+            graded,
+            min_price,
+            max_price,
+            date_from,
+            date_to,
+            max_pages,
+            details,
+            cursor,
+        )  # fmt: skip
+    )
     return params
 
 
-def _item_params(item_id: str | int, site: Site | None) -> _Params:
-    params: _Params = [("item_id", str(item_id))]
+def _item_params(item_id: str | int, site: Site | None) -> Params:
+    params: Params = [("item_id", str(item_id))]
     if site:
         params.append(("site", site))
     return params
 
 
-def _categories_params(query: str | int, site: Site | None) -> _Params:
-    params: _Params = [("query", str(query))]
+def _categories_params(query: str | int, site: Site | None) -> Params:
+    params: Params = [("query", str(query))]
     if site:
         params.append(("site", site))
     return params
@@ -104,30 +92,41 @@ class Ebay:
 
     def sold(
         self,
-        query: str,
+        query: str | None = None,
         *,
         exclude: str | Sequence[str] | None = None,
         site: Site | None = None,
         category: str | int | None = None,
         condition: Condition | Sequence[Condition] | None = None,
         attr: AttrFilter | None = None,
+        grader: str | Sequence[str] | None = None,
+        grade: Grade | Sequence[Grade] | None = None,
+        graded: bool | None = None,
         min_price: float | None = None,
         max_price: float | None = None,
         date_from: date | str | None = None,
         date_to: date | str | None = None,
         max_pages: int | None = None,
         details: bool = False,
+        cursor: str | None = None,
     ) -> SoldResponse:
         """Sold listings whose title contains every word of `query`, newest first.
 
         Args:
-            query: Words that must all appear in the listing title, in any order.
+            query: Words that must all appear in the listing title, in any order. May be
+                None with a `category`: every sale in the category, newest first.
             exclude: Words that must not appear in the title.
             site: Marketplace, "EBAY_US" (the default) or "EBAY_GB".
             category: An eBay leaf category id; find ids with `categories()`.
             condition: One or several of "new", "used", "parts", "other".
             attr: Item specifics to match, e.g. `{"Brand": "Apple", "Grade": ["9", "10"]}`.
                 Different keys must all match; several values for one key match any.
+            grader: Trading cards and coins: the slab's grading company, one or several
+                (`["PSA", "CGC"]` matches either). Read from the listing page, so it
+                narrows to sales whose details are available. Implies a graded item.
+            grade: The grade as printed on the slab, one or several: `10`, `[9.5, 10]`,
+                `"Authentic"`.
+            graded: True for slabs only, False for raw (ungraded) items only.
             min_price: Minimum sale price in the marketplace's own currency.
             max_price: Maximum sale price in the marketplace's own currency.
             date_from: Earliest sale date, inclusive (a `date` or "YYYY-MM-DD").
@@ -135,13 +134,17 @@ class Ebay:
             max_pages: Pages of 100 results to return in this one response, 1-20
                 (1 when omitted). Also the most credits the call can cost.
             details: Include each result's full listing details (`listing.details`).
+            cursor: The `next_cursor` of a previous response, to continue that search
+                from where it stopped. The search must be the same; only `max_pages`
+                may change. None, the value that ends a walk, sends nothing.
 
         Costs 1 credit per page of results returned, 2 with `details=True`;
-        a search that matches nothing is free.
+        a search that matches nothing is free. A full response (`count` equals
+        `max_pages` x 100) carries `next_cursor` for the next pages.
         """
         params = _sold_params(
-            query, exclude, site, category, condition, attr,
-            min_price, max_price, date_from, date_to, max_pages, details,
+            query, exclude, site, category, condition, attr, grader, grade, graded,
+            min_price, max_price, date_from, date_to, max_pages, details, cursor,
         )  # fmt: skip
         return self._client._get(f"{_PREFIX}/sold", params, SoldResponse)
 
@@ -171,24 +174,28 @@ class AsyncEbay:
 
     async def sold(
         self,
-        query: str,
+        query: str | None = None,
         *,
         exclude: str | Sequence[str] | None = None,
         site: Site | None = None,
         category: str | int | None = None,
         condition: Condition | Sequence[Condition] | None = None,
         attr: AttrFilter | None = None,
+        grader: str | Sequence[str] | None = None,
+        grade: Grade | Sequence[Grade] | None = None,
+        graded: bool | None = None,
         min_price: float | None = None,
         max_price: float | None = None,
         date_from: date | str | None = None,
         date_to: date | str | None = None,
         max_pages: int | None = None,
         details: bool = False,
+        cursor: str | None = None,
     ) -> SoldResponse:
         """Sold listings matching `query`, newest first. See `Ebay.sold`."""
         params = _sold_params(
-            query, exclude, site, category, condition, attr,
-            min_price, max_price, date_from, date_to, max_pages, details,
+            query, exclude, site, category, condition, attr, grader, grade, graded,
+            min_price, max_price, date_from, date_to, max_pages, details, cursor,
         )  # fmt: skip
         return await self._client._get(f"{_PREFIX}/sold", params, SoldResponse)
 

@@ -290,3 +290,381 @@ def test_async_client() -> None:
     sold = asyncio.run(run())
     assert sold.results[0].item_id == "256637082114"
     assert seen[0].url.params.multi_items() == [("query", "iphone 13 pro"), ("condition", "used")]
+
+
+def test_sold_a_category_alone_is_a_search() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    client.ebay.sold(None, category=9355, date_from="2026-10-01")
+    client.ebay.sold(category="9355")
+    assert seen[0].url.params.multi_items() == [("category", "9355"), ("date_from", "2026-10-01")]
+    assert seen[1].url.params.multi_items() == [("category", "9355")]
+
+
+def test_sold_walks_on_with_the_cursor() -> None:
+    full = {**samples.SOLD, "max_pages": 1, "count": 100, "next_cursor": "c_abc"}
+    handler, seen = answering(
+        httpx.Response(200, json=full), httpx.Response(200, json=samples.SOLD)
+    )
+    client = client_for(handler)
+    first = client.ebay.sold("iphone 13 pro", max_pages=1)
+    assert first.next_cursor == "c_abc"
+    nxt = client.ebay.sold("iphone 13 pro", max_pages=1, cursor=first.next_cursor)
+    assert seen[1].url.params.multi_items() == [
+        ("query", "iphone 13 pro"),
+        ("max_pages", "1"),
+        ("cursor", "c_abc"),
+    ]
+    assert nxt.next_cursor is None
+    # None, the value that ends a walk, sends nothing.
+    client.ebay.sold("iphone 13 pro", cursor=None)
+    assert seen[2].url.params.multi_items() == [("query", "iphone 13 pro")]
+
+
+def test_sold_sends_the_grading_filters() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    client.ebay.sold("charizard", grader=["PSA", "CGC"], grade=[9.5, 10], graded=True)
+    client.ebay.sold("charizard", grader="PSA", grade="Authentic")
+    client.ebay.sold("charizard", graded=False)
+    client.ebay.sold("charizard", grader=[], grade="")
+    assert seen[0].url.params.multi_items() == [
+        ("query", "charizard"),
+        ("grader", "PSA,CGC"),
+        ("grade", "9.5,10"),
+        ("graded", "1"),
+    ]
+    assert seen[1].url.params.multi_items() == [
+        ("query", "charizard"),
+        ("grader", "PSA"),
+        ("grade", "Authentic"),
+    ]
+    # False is a value: raw cards only. Leaving it out would ask for every card.
+    assert seen[2].url.params.multi_items() == [("query", "charizard"), ("graded", "0")]
+    assert seen[3].url.params.multi_items() == [("query", "charizard")]
+
+
+def test_sold_reads_grading_and_the_country() -> None:
+    body = {**samples.SOLD, "results": [samples.GRADED_LISTING]}
+    handler, _ = answering(httpx.Response(200, json=body))
+    listing = client_for(handler).ebay.sold("charizard").results[0]
+    assert listing.grading is not None
+    assert (listing.grading.graded, listing.grading.grader, listing.grading.grade) == (
+        True,
+        "PSA",
+        "10",
+    )
+    assert listing.location_country == "United States"
+
+
+def test_item_reads_the_list_price_and_the_grader() -> None:
+    slab = {
+        **samples.ITEM,
+        "list_price": 7500,
+        "grading": {
+            "graded": True,
+            "grader": "PSA",
+            "grader_name": "Professional Sports Authenticator",
+            "grade": "10",
+            "condition": None,
+        },
+    }
+    handler, _ = answering(httpx.Response(200, json=slab))
+    item = client_for(handler).ebay.item("336871149630")
+    assert item.list_price == 7500
+    assert item.grading is not None
+    assert item.grading.grader_name == "Professional Sports Authenticator"
+
+
+def test_cards_search() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.CARD_SEARCH))
+    found = client_for(handler).cards.search(
+        "charizard 4/102", set="base1", number=4, game="pokemon", lang="en"
+    )
+    assert seen[0].url.path == "/cards/v1/search"
+    assert seen[0].url.params.multi_items() == [
+        ("query", "charizard 4/102"),
+        ("set", "base1"),
+        ("number", "4"),
+        ("game", "pokemon"),
+        ("lang", "en"),
+    ]
+    assert found.total == 1
+    card = found.cards[0]
+    assert card.id == "base1-4"
+    assert card.printed_number == "4/102"
+    assert card.set.official == 102
+    assert card.set.release_date == "1999-01-09"
+    assert card.variants_detailed[1].stamp == ["1st-edition"]
+    assert card.variants_detailed[1].variant_id == "mtltux8qtgdu4exu903oasum21juxbvx6lx"
+    assert card.legal is not None and card.legal.standard is False
+    assert found.credits_charged == 1
+
+
+def test_cards_search_by_id_alone() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.CARD_SEARCH))
+    client_for(handler).cards.search(id="base1-4")
+    assert seen[0].url.params.multi_items() == [("id", "base1-4")]
+
+
+def test_cards_sets() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.CARD_SETS))
+    client = client_for(handler)
+    sets = client.cards.sets()
+    client.cards.sets("base")
+    client.cards.sets(lang="en")
+    assert seen[0].url.path == "/cards/v1/sets"
+    assert seen[0].url.params.multi_items() == []
+    assert seen[1].url.params.multi_items() == [("query", "base")]
+    assert seen[2].url.params.multi_items() == [("lang", "en")]
+    assert [(s.id, s.cards) for s in sets.sets] == [("base4", 130), ("base1", 102)]
+
+
+def test_cards_sold_sends_the_documented_request() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.CARD_SOLD))
+    client_for(handler).cards.sold(
+        "base1-4",
+        site="EBAY_US",
+        lang="en",
+        exclude=["lot", "proxy"],
+        condition="used",
+        attr={"Features": "1st Edition"},
+        grader="PSA",
+        grade=10,
+        graded=True,
+        min_price=50,
+        max_price=5000,
+        date_from="2026-10-01",
+        date_to=date(2026, 11, 9),
+        max_pages=2,
+        details=True,
+        cursor="c_abc",
+    )
+    assert seen[0].url.path == "/cards/v1/sold"
+    assert seen[0].url.params.multi_items() == [
+        ("card", "base1-4"),
+        ("site", "EBAY_US"),
+        ("lang", "en"),
+        ("exclude", "lot,proxy"),
+        ("condition", "used"),
+        ("attr", "Features:1st Edition"),
+        ("grader", "PSA"),
+        ("grade", "10"),
+        ("graded", "1"),
+        ("min_price", "50"),
+        ("max_price", "5000"),
+        ("date_from", "2026-10-01"),
+        ("date_to", "2026-11-09"),
+        ("max_pages", "2"),
+        ("details", "1"),
+        ("cursor", "c_abc"),
+    ]
+
+
+def test_cards_sold_reads_the_answer() -> None:
+    handler, _ = answering(httpx.Response(200, json=samples.CARD_SOLD))
+    sales = client_for(handler).cards.sold("base1-4", grader="PSA", grade="10")
+    assert sales.marketplace == "ebay"
+    assert sales.card.name == "Charizard"
+    assert sales.match.printed_total == "102"
+    assert sales.next_cursor is None
+    sale = sales.results[0]
+    assert sale.marketplace == "ebay"
+    assert sale.grading is not None and sale.grading.grade == "10"
+
+
+def test_cards_sold_a_card_the_catalog_lacks_is_not_found() -> None:
+    message = 'card "nope-1" is not in the pokemon/en catalog'
+    handler, seen = answering(httpx.Response(404, json={"error": message}))
+    with pytest.raises(NotFoundError, match="nope-1"):
+        client_for(handler).cards.sold("nope-1")
+    assert len(seen) == 1
+
+
+def test_health() -> None:
+    headers = {"x-credits-charged": "0", "x-ratelimit-remaining": "9996"}
+    handler, seen = answering(httpx.Response(200, json=samples.HEALTH, headers=headers))
+    health = client_for(handler).health(site="EBAY_US", category=183454)
+    assert seen[0].url.path == "/health"
+    assert seen[0].url.params.multi_items() == [("site", "EBAY_US"), ("category", "183454")]
+    assert health.ok is True
+    assert health.products["ebay"].last_sale_seconds_ago == 457
+    assert health.products["ebay"].last_sale_at == datetime(2026, 11, 6, 0, 54, tzinfo=timezone.utc)
+    assert health.products["cards"].ok is True
+    assert health.credits_charged == 0
+    assert health.rate_limit is not None and health.rate_limit.remaining == 9996
+
+
+def test_health_sends_nothing_it_was_not_given() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.HEALTH))
+    client_for(handler).health()
+    assert seen[0].url.params.multi_items() == []
+
+
+def test_health_a_product_that_is_down_is_an_answer_at_once(no_sleep: list[float]) -> None:
+    handler, seen = answering(httpx.Response(503, json=samples.HEALTH_DOWN))
+    health = client_for(handler).health()
+    assert health.ok is False
+    assert health.products["ebay"].ok is False
+    assert len(seen) == 1
+    assert no_sleep == []
+
+
+def test_health_a_503_that_is_not_an_answer_is_a_retried_error() -> None:
+    handler, seen = answering(httpx.Response(503, json={"error": "account backend unavailable"}))
+    with pytest.raises(ServerError):
+        client_for(handler).health()
+    assert len(seen) == 3
+
+
+def test_health_an_unknown_parameter_is_a_bad_request() -> None:
+    message = 'unknown parameter "Category" — /health takes site, category'
+    handler, _ = answering(httpx.Response(400, json={"error": message}))
+    with pytest.raises(BadRequestError):
+        client_for(handler).health()
+
+
+def test_async_cards_and_health() -> None:
+    handler, seen = answering(
+        httpx.Response(200, json=samples.CARD_SEARCH),
+        httpx.Response(200, json=samples.CARD_SETS),
+        httpx.Response(200, json=samples.CARD_SOLD),
+        httpx.Response(503, json=samples.HEALTH_DOWN),
+    )
+
+    async def run():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            found = await client.cards.search("charizard 4/102")
+            sets = await client.cards.sets("base")
+            sales = await client.cards.sold(found.cards[0].id, grader="PSA", grade=10)
+            health = await client.health()
+            return found, sets, sales, health
+
+    found, sets, sales, health = asyncio.run(run())
+    assert found.cards[0].id == "base1-4"
+    assert sets.count == 2
+    assert sales.results[0].grading is not None
+    assert health.ok is False
+    assert [r.url.path for r in seen] == [
+        "/cards/v1/search",
+        "/cards/v1/sets",
+        "/cards/v1/sold",
+        "/health",
+    ]
+    assert seen[2].url.params.multi_items() == [
+        ("card", "base1-4"),
+        ("grader", "PSA"),
+        ("grade", "10"),
+    ]
+
+
+# Edge cases from the pre-release audit: each was a wrong request, a misleading error, a
+# key sent where it should not go, or credits spent for nothing.
+
+
+class _CutOff(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """A body that drops after its first bytes, the way a reset connection does."""
+
+    def __iter__(self):
+        yield b'{"results": [{"title": "a'
+        raise httpx.ReadError("connection reset")
+
+    async def __aiter__(self):
+        yield b'{"results": [{"title": "a'
+        raise httpx.ReadError("connection reset")
+
+
+def test_an_answer_cut_off_mid_body_is_not_retried() -> None:
+    handler, seen = answering(httpx.Response(200, stream=_CutOff()))
+    with pytest.raises(APIConnectionError, match="not retried"):
+        client_for(handler).ebay.sold("iphone", max_pages=20)
+    assert len(seen) == 1
+
+
+def test_an_answer_cut_off_mid_body_is_not_retried_async() -> None:
+    handler, seen = answering(httpx.Response(200, stream=_CutOff()))
+
+    async def run():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            await client.ebay.sold("iphone", max_pages=20)
+
+    with pytest.raises(APIConnectionError):
+        asyncio.run(run())
+    assert len(seen) == 1
+
+
+def test_a_redirect_is_not_followed_even_by_a_client_that_follows() -> None:
+    moved = httpx.Response(307, headers={"location": "https://elsewhere.example/x"})
+    handler, seen = answering(moved, httpx.Response(200, json=samples.SOLD))
+    http = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with pytest.raises(trawl_api.APIStatusError, match="elsewhere.example"):
+        Trawl("sk_test", http_client=http).ebay.sold("iphone")
+    assert len(seen) == 1
+
+
+def test_a_key_is_trimmed_and_a_malformed_one_refused_without_echo() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    Trawl(" sk_test\n", http_client=http).ebay.sold("x")
+    assert seen[0].headers["x-api-key"] == "sk_test"
+    for bad in ["sk_te\nst_SECRET", "sk_tést_SECRET", "sk test_SECRET"]:
+        with pytest.raises(TrawlError) as caught:
+            Trawl(bad)
+        assert "SECRET" not in str(caught.value)
+
+
+@pytest.mark.parametrize("max_retries", [float("nan"), -1, 1.5, True])
+def test_max_retries_must_be_a_whole_number(max_retries) -> None:
+    with pytest.raises(TrawlError):
+        Trawl("sk_test", max_retries=max_retries)
+
+
+def test_details_given_as_a_string_is_read_for_what_it_says() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    for details in ["0", "false", "", "1", "true"]:
+        client.ebay.sold("x", details=details)  # type: ignore[arg-type]
+    assert [r.url.params.get("details") for r in seen] == [None, None, None, "1", "1"]
+
+
+def test_specifics_may_be_numbers() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client_for(handler).ebay.sold("x", attr={"Grade": 10, "Year": [1999, 2000]})  # type: ignore[dict-item]
+    assert seen[0].url.params.multi_items() == [
+        ("query", "x"),
+        ("attr", "Grade:10"),
+        ("attr", "Year:1999"),
+        ("attr", "Year:2000"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "is_answer"),
+    [
+        (samples.HEALTH_DOWN, True),
+        ({"ok": False, "products": {"ebay": {"ok": False}}}, True),  # no time
+        (
+            {
+                **samples.HEALTH_DOWN,
+                "products": {"ebay": {"ok": False, "last_sale_seconds_ago": 1.5}},
+            },
+            True,
+        ),
+        ({**samples.HEALTH_DOWN, "products": {"soon": {"ok": True, "category": 9355}}}, True),
+        ({**samples.HEALTH_DOWN, "products": {"soon": {"last_sale_at": "not a time"}}}, True),
+        ({**samples.HEALTH_DOWN, "products": []}, False),
+        ({"ok": False, "time": samples.HEALTH_DOWN["time"]}, False),
+        ({"error": "account backend unavailable"}, False),
+    ],
+)
+def test_a_503_is_a_health_answer_by_one_rule(body: dict, is_answer: bool) -> None:
+    handler, seen = answering(httpx.Response(503, json=body))
+    client = client_for(handler, max_retries=0)
+    if is_answer:
+        assert client.health().ok is False or body is samples.HEALTH_DOWN
+    else:
+        with pytest.raises(ServerError):
+            client.health()
+    assert len(seen) == 1

@@ -180,6 +180,9 @@ print(f"{len(prices)} PSA 10 sales, median {median(prices):.2f} {sales.currency}
 print(sales.match.name, sales.match.printed_total)  # what a title needed to count
 ```
 
+Every sale says its `grading`: read from the listing page, else from the title (then
+`sale.grading.source == "title"`), and `None` when neither tells.
+
 `cards.sold()` takes every `sold()` filter, `cursor` included. Narrow it with `exclude` when a
 printing should not count (`exclude=["shadowless"]`). `client.cards.sets()` lists every set,
 and `cards.search(set="base1", number=4)` or `cards.search(id="base1-4")` find a card without

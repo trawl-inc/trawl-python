@@ -69,7 +69,8 @@ class APIResponse(_Model):
 
 class Grading(_Model):
     """Trading cards and coins: a slab's grader and grade, or a raw card's declared
-    condition, read from the listing page's condition line."""
+    condition, read from the listing page's condition line, or from the sale's title on a
+    `cards.sold()` result whose page was not read (`source == "title"`)."""
 
     graded: bool | None = None
     """A professionally graded slab, or not."""
@@ -81,6 +82,9 @@ class Grading(_Model):
     """The grade as printed, e.g. "10", "9.5", "Authentic". Graded only."""
     condition: str | None = None
     """A raw card's declared condition, e.g. "Near mint or better". On item details only."""
+    source: str | None = None
+    """"title" when the grading was read from the sale's title, not the listing page: the
+    seller's words, not eBay's condition line. None when it came from the page."""
 
 
 class Attribute(_Model):
@@ -176,7 +180,8 @@ class SoldListing(_Model):
     condition_raw: str | None = None
     grading: Grading | None = None
     """Trading cards and coins whose details are available: `graded`, `grader` and
-    `grade`. None on everything else."""
+    `grade`. None on everything else. On `cards.sold()` it is read from the listing page,
+    else from the title (`source == "title"`), and is None when neither tells."""
     date_sold: datetime
     buying_format: str | None = None
     bids: int | None = None
@@ -332,6 +337,10 @@ class CardMatch(_Model):
     """"Card Number" item specifics accepted on their own."""
     excluded_sets: list[str] = Field(default_factory=list)
     """Sets that reprint the card with its original number, whose words are excluded."""
+    number_not: list[str] = Field(default_factory=list)
+    """Numbers of other cards of the same name in the set: a title with one is that card."""
+    number_as_written: bool = False
+    """True when the number is matched as written ("107/107"): a set's last card."""
 
 
 class CardSoldResponse(APIResponse):

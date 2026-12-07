@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-07)
 
 - The Cards API: `client.cards.search()` finds a trading card in the catalog by name, number
   or set; `client.cards.sets()` lists the catalog's sets; `client.cards.sold()` returns one
@@ -17,6 +17,9 @@ This project follows [Semantic Versioning](https://semver.org).
 - New fields: `grading`, `location_country` and `marketplace` on sold listings;
   `next_cursor`, `exclude` and `details` on `SoldResponse`; `list_price` on `Item`;
   `grader_name` on `Grading`.
+- `cards.sold()` says every result's `grading`: from the listing page, else read from the
+  sale's title and marked `source == "title"`, else `None`. `match` carries `number_not`
+  and `number_as_written`.
 - `examples/card_prices.py`: a card's graded sales and their median.
 - Fixes:
   - A successful answer whose connection drops while it is being read is no longer

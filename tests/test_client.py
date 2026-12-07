@@ -471,6 +471,18 @@ def test_cards_sold_reads_the_answer() -> None:
     sale = sales.results[0]
     assert sale.marketplace == "ebay"
     assert sale.grading is not None and sale.grading.grade == "10"
+    assert sale.grading.source == "title"
+    assert sales.match.number_not == []
+    assert sales.match.number_as_written is False
+    assert sales.match.excluded_sets == ["30th-c", "cel25cc"]
+
+
+def test_cards_sold_reads_a_result_whose_grading_nothing_tells() -> None:
+    row = {**samples.CARD_SOLD["results"][0], "grading": None}
+    untold = {**samples.CARD_SOLD, "results": [row]}
+    handler, _ = answering(httpx.Response(200, json=untold))
+    sales = client_for(handler).cards.sold("base1-4")
+    assert sales.results[0].grading is None
 
 
 def test_cards_sold_a_card_the_catalog_lacks_is_not_found() -> None:

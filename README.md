@@ -114,11 +114,21 @@ query's sales, a month per call, is the guide
 ```python
 sold = client.ebay.sold(
     "charizard",
-    site="EBAY_GB",  # ebay.co.uk; prices are then in GBP
+    site="EBAY_GB",  # ebay.co.uk, in GBP; also "EBAY_FR", "EBAY_DE", "EBAY_ES" (EUR)
     min_price=100,
     max_price=2000,
     attr={"Set": "Base Set", "Grade": ["9", "10"]},  # Grade 9 or 10, from Base Set
 )
+```
+
+### Filter by seller
+
+`seller` and `exclude_seller` take eBay usernames, one or up to 10, matched whole and
+case-insensitively. They narrow a search, so a query or a category is still needed:
+
+```python
+theirs = client.ebay.sold("charizard", seller=["cardshop_uk", "pokevault"])
+others = client.ebay.sold("charizard", exclude_seller="cardshop_uk")
 ```
 
 ### More than 2,000 results

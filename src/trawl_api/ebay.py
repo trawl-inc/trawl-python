@@ -16,6 +16,7 @@ from ._params import (
     filter_params,
     joined,
     optional,
+    seller_params,
 )
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ def _sold_params(
     exclude: str | Sequence[str] | None,
     site: Site | None,
     category: str | int | None,
+    seller: str | Sequence[str] | None,
+    exclude_seller: str | Sequence[str] | None,
     condition: Condition | Sequence[Condition] | None,
     attr: AttrFilter | None,
     grader: str | Sequence[str] | None,
@@ -53,6 +56,8 @@ def _sold_params(
         params.append(("site", site))
     if category is not None:
         params.append(("category", str(category)))
+    searches = bool(query) or (category is not None and category != "")
+    params.extend(seller_params(seller, exclude_seller, searches))
     params.extend(
         filter_params(
             condition,
@@ -97,6 +102,8 @@ class Ebay:
         exclude: str | Sequence[str] | None = None,
         site: Site | None = None,
         category: str | int | None = None,
+        seller: str | Sequence[str] | None = None,
+        exclude_seller: str | Sequence[str] | None = None,
         condition: Condition | Sequence[Condition] | None = None,
         attr: AttrFilter | None = None,
         grader: str | Sequence[str] | None = None,
@@ -116,8 +123,14 @@ class Ebay:
             query: Words that must all appear in the listing title, in any order. May be
                 None with a `category`: every sale in the category, newest first.
             exclude: Words that must not appear in the title.
-            site: Marketplace, "EBAY_US" (the default) or "EBAY_GB".
+            site: Marketplace: "EBAY_US" (the default), "EBAY_GB", "EBAY_FR", "EBAY_DE"
+                or "EBAY_ES".
             category: An eBay leaf category id; find ids with `categories()`.
+            seller: Sales by any of these eBay sellers: one username or up to 10 (a list
+                or a comma-separated string), matched whole and case-insensitively.
+                Narrows a search, so a query or a category is still required.
+            exclude_seller: Leaves out sales by any of these eBay sellers, up to 10, as
+                `seller` names them.
             condition: One or several of "new", "used", "parts", "other".
             attr: Item specifics to match, e.g. `{"Brand": "Apple", "Grade": ["9", "10"]}`.
                 Different keys must all match; several values for one key match any.
@@ -141,10 +154,15 @@ class Ebay:
         Costs 1 credit per page of results returned, 2 with `details=True`;
         a search that matches nothing is free. A full response (`count` equals
         `max_pages` x 100) carries `next_cursor` for the next pages.
+
+        Raises `TrawlError` before anything is sent for a `seller` or `exclude_seller`
+        list the API would refuse: more than 10 names, a name with a space or over 64
+        characters, a name in both lists, or no query and no category.
         """
         params = _sold_params(
-            query, exclude, site, category, condition, attr, grader, grade, graded,
-            min_price, max_price, date_from, date_to, max_pages, details, cursor,
+            query, exclude, site, category, seller, exclude_seller, condition, attr,
+            grader, grade, graded, min_price, max_price, date_from, date_to, max_pages,
+            details, cursor,
         )  # fmt: skip
         return self._client._get(f"{_PREFIX}/sold", params, SoldResponse)
 
@@ -179,6 +197,8 @@ class AsyncEbay:
         exclude: str | Sequence[str] | None = None,
         site: Site | None = None,
         category: str | int | None = None,
+        seller: str | Sequence[str] | None = None,
+        exclude_seller: str | Sequence[str] | None = None,
         condition: Condition | Sequence[Condition] | None = None,
         attr: AttrFilter | None = None,
         grader: str | Sequence[str] | None = None,
@@ -194,8 +214,9 @@ class AsyncEbay:
     ) -> SoldResponse:
         """Sold listings matching `query`, newest first. See `Ebay.sold`."""
         params = _sold_params(
-            query, exclude, site, category, condition, attr, grader, grade, graded,
-            min_price, max_price, date_from, date_to, max_pages, details, cursor,
+            query, exclude, site, category, seller, exclude_seller, condition, attr,
+            grader, grade, graded, min_price, max_price, date_from, date_to, max_pages,
+            details, cursor,
         )  # fmt: skip
         return await self._client._get(f"{_PREFIX}/sold", params, SoldResponse)
 

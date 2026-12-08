@@ -643,7 +643,7 @@ def test_details_given_as_a_string_is_read_for_what_it_says() -> None:
 
 def test_specifics_may_be_numbers() -> None:
     handler, seen = answering(httpx.Response(200, json=samples.SOLD))
-    client_for(handler).ebay.sold("x", attr={"Grade": 10, "Year": [1999, 2000]})  # type: ignore[dict-item]
+    client_for(handler).ebay.sold("x", attr={"Grade": 10, "Year": [1999, 2000]})
     assert seen[0].url.params.multi_items() == [
         ("query", "x"),
         ("attr", "Grade:10"),
@@ -680,3 +680,160 @@ def test_a_503_is_a_health_answer_by_one_rule(body: dict, is_answer: bool) -> No
         with pytest.raises(ServerError):
             client.health()
     assert len(seen) == 1
+
+
+# ── 0.3.0 ────────────────────────────────────────────────────────────────────
+
+
+def test_sold_sends_seller_and_exclude_seller_the_way_the_api_reads_them() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    client.ebay.sold(
+        "charizard",
+        category=183454,
+        seller=[" Foo ", "bar,BAZ", "foo", ""],
+        exclude_seller="Spam_Shop, other",
+        condition="used",
+    )
+    # one seller, or a category alone with sellers
+    client.ebay.sold("charizard", seller="Card_Shop-99")
+    client.ebay.sold(None, category=183454, exclude_seller=["spam"])
+    assert [r.url.params.multi_items() for r in seen] == [
+        [
+            ("query", "charizard"),
+            ("category", "183454"),
+            ("seller", "foo,bar,baz"),
+            ("exclude_seller", "spam_shop,other"),
+            ("condition", "used"),
+        ],
+        [("query", "charizard"), ("seller", "card_shop-99")],
+        [("category", "183454"), ("exclude_seller", "spam")],
+    ]
+
+
+@pytest.mark.parametrize("seller", [None, "", " , ", []])
+def test_an_empty_seller_list_sends_nothing(seller) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client_for(handler).ebay.sold("x", seller=seller, exclude_seller=seller)
+    assert seen[0].url.params.multi_items() == [("query", "x")]
+
+
+def test_at_most_10_sellers_a_list_counted_as_the_api_counts_them() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    names = [f"seller{i}" for i in range(12)]
+    client.ebay.sold("x", seller=names[:10])
+    assert seen[0].url.params["seller"] == ",".join(names[:10])
+    # eleven spellings of ten names are ten names
+    client.ebay.sold("x", seller=[*names[:10], "SELLER3", " seller9 "])
+    assert len(seen) == 2
+    with pytest.raises(TrawlError, match=r"^seller has too many sellers \(11\) — the limit is 10$"):
+        client.ebay.sold("x", seller=names[:11])
+    with pytest.raises(
+        TrawlError, match=r"^exclude_seller has too many sellers \(12\) — the limit"
+    ):
+        client.ebay.sold("x", exclude_seller=",".join(names))
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize(
+    ("query", "options", "message"),
+    [
+        ("x", {"seller": "two words"}, r'seller "two words" is not an eBay username'),
+        ("x", {"exclude_seller": "a" * 65}, r'exclude_seller "a{65}" is not an eBay username'),
+        (
+            "x",
+            {"seller": "foo,bar", "exclude_seller": "BAR"},
+            r"exclude_seller overlaps seller: bar",
+        ),
+        (None, {"seller": "foo"}, r"a query or a category is still required"),
+        (None, {"exclude_seller": "foo"}, r"a query or a category is still required"),
+        ("", {"seller": "foo", "category": ""}, r"a query or a category is still required"),
+        (None, {"seller": "foo", "category": None}, r"a query or a category is still required"),
+    ],
+)
+def test_a_seller_list_the_api_would_refuse_is_refused_before_it_is_sent(
+    query, options, message
+) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    with pytest.raises(TrawlError, match=message):
+        client.ebay.sold(query, **options)
+    assert seen == []
+
+
+def test_a_64_character_seller_is_a_username() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client_for(handler).ebay.sold("x", seller="a" * 64)
+    assert seen[0].url.params["seller"] == "a" * 64
+
+
+def test_async_sold_takes_and_checks_the_seller_filters() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+
+    async def run():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            await client.ebay.sold("x", seller="Foo", exclude_seller=["bar"])
+            with pytest.raises(TrawlError, match="too many sellers"):
+                await client.ebay.sold("x", seller=[f"s{i}" for i in range(11)])
+
+    asyncio.run(run())
+    assert [r.url.params.multi_items() for r in seen] == [
+        [("query", "x"), ("seller", "foo"), ("exclude_seller", "bar")]
+    ]
+
+
+def test_the_cards_api_takes_no_seller_filter() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.CARD_SOLD))
+    client = client_for(handler)
+    with pytest.raises(TypeError, match="seller"):
+        client.cards.sold("base1-4", seller="foo")  # type: ignore[call-arg]
+    assert seen == []
+
+
+# Typed, so the type checker holds Site to them as well.
+NEW_SITES: tuple[trawl_api.Site, ...] = ("EBAY_FR", "EBAY_DE", "EBAY_ES")
+
+
+@pytest.mark.parametrize("site", NEW_SITES)
+def test_france_germany_and_spain_are_marketplaces(site: trawl_api.Site) -> None:
+    handler, seen = answering(
+        httpx.Response(200, json=samples.SOLD),
+        httpx.Response(200, json=samples.ITEM),
+        httpx.Response(200, json=samples.CATEGORIES),
+        httpx.Response(200, json=samples.CARD_SOLD),
+        httpx.Response(200, json=samples.HEALTH),
+    )
+    client = client_for(handler)
+    client.ebay.sold("x", site=site)
+    client.ebay.item("123", site=site)
+    client.ebay.categories("lego", site=site)
+    client.cards.sold("base1-4", site=site)
+    client.health(site=site)
+    assert [r.url.params.get("site") for r in seen] == [site] * 5
+
+
+def test_a_none_category_is_not_sent() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client_for(handler).ebay.sold("x", category=None)
+    assert seen[0].url.params.multi_items() == [("query", "x")]
+
+
+def test_item_specifics_may_be_numbers_by_type_as_well() -> None:
+    attr: trawl_api.AttrFilter = {
+        "Grade": 10,
+        "Year": [1999, "2000"],
+        "Brand": "Topps",
+        "Size": 9.5,
+    }
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client_for(handler).ebay.sold("x", attr=attr)
+    assert seen[0].url.params.multi_items() == [
+        ("query", "x"),
+        ("attr", "Grade:10"),
+        ("attr", "Year:1999"),
+        ("attr", "Year:2000"),
+        ("attr", "Brand:Topps"),
+        ("attr", "Size:9.5"),
+    ]

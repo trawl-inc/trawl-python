@@ -38,7 +38,7 @@ from ._models import (
     SoldListing,
     SoldResponse,
 )
-from ._params import Condition, Grade, Site
+from ._params import AttrFilter, Condition, Grade, Site
 from ._version import __version__
 
 __all__ = [
@@ -48,6 +48,7 @@ __all__ = [
     "APIStatusError",
     "APITimeoutError",
     "AsyncTrawl",
+    "AttrFilter",
     "Attribute",
     "AuthenticationError",
     "BadRequestError",

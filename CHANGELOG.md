@@ -2,6 +2,21 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## 0.3.0 (unreleased)
+
+- `ebay.sold()` takes `seller` and `exclude_seller`: sales by any of up to 10 eBay usernames,
+  or by none of them, matched whole and case-insensitively. Each takes one username, a
+  list, or a comma-separated string, and is sent lower-cased with duplicates folded. They
+  narrow a search, so a query or a category is still required. A list the API would refuse
+  (more than 10 names, a name with a space or over 64 characters, a name in both lists, or
+  no query and no category) raises `TrawlError` before anything is sent. Needs the API's
+  seller filters; `cards.sold()` does not take them.
+- `Site` adds `"EBAY_FR"`, `"EBAY_DE"` and `"EBAY_ES"`: ebay.fr, ebay.de and ebay.es, priced
+  in EUR, for every method that takes a `site`.
+- `AttrFilter` is exported from `trawl_api`, as `Site`, `Condition` and `Grade` are.
+- Fix: `AttrFilter` types numbers. `attr={"Grade": 10}` and `{"Year": [1999, 2000]}` now
+  type-check (they were already sent correctly).
+
 ## 0.2.0 (2026-12-07)
 
 - The Cards API: `client.cards.search()` finds a trading card in the catalog by name, number

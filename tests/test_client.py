@@ -899,6 +899,146 @@ def test_seller_only_still_enforces_seller_validation_before_sending() -> None:
 
 
 @pytest.mark.parametrize(
+    ("exclude_seller", "expected"),
+    [
+        (
+            "two words",
+            'exclude_seller "two words" is not an eBay username — a username has no spaces '
+            "and at most 64 characters",
+        ),
+        (
+            "a" * 65,
+            f'exclude_seller "{"a" * 65}" is not an eBay username — a username has no spaces '
+            "and at most 64 characters",
+        ),
+        (
+            [f"ex{i}" for i in range(11)],
+            "exclude_seller has too many sellers (11) — the limit is 10",
+        ),
+        (
+            ",".join(f"ex{i}" for i in range(12)),
+            "exclude_seller has too many sellers (12) — the limit is 10",
+        ),
+    ],
+)
+def test_seller_only_with_invalid_exclude_seller_raises_same_error_as_query(
+    exclude_seller: str | list[str], expected: str
+) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    with pytest.raises(TrawlError) as with_query:
+        client.ebay.sold("x", seller="foo", exclude_seller=exclude_seller)
+    with pytest.raises(TrawlError) as seller_only_none:
+        client.ebay.sold(None, seller="foo", exclude_seller=exclude_seller)
+    with pytest.raises(TrawlError) as seller_only_omitted:
+        client.ebay.sold(seller="foo", exclude_seller=exclude_seller)
+    for exc_info in (with_query, seller_only_none, seller_only_omitted):
+        assert type(exc_info.value) is TrawlError
+        assert str(exc_info.value) == expected
+    assert str(seller_only_none.value) == str(with_query.value)
+    assert str(seller_only_omitted.value) == str(with_query.value)
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("exclude_seller", "expected"),
+    [
+        (
+            "two words",
+            'exclude_seller "two words" is not an eBay username — a username has no spaces '
+            "and at most 64 characters",
+        ),
+        (
+            "a" * 65,
+            f'exclude_seller "{"a" * 65}" is not an eBay username — a username has no spaces '
+            "and at most 64 characters",
+        ),
+        (
+            [f"ex{i}" for i in range(11)],
+            "exclude_seller has too many sellers (11) — the limit is 10",
+        ),
+        (
+            ",".join(f"ex{i}" for i in range(12)),
+            "exclude_seller has too many sellers (12) — the limit is 10",
+        ),
+    ],
+)
+def test_async_seller_only_with_invalid_exclude_seller_raises_same_error_as_query(
+    exclude_seller: str | list[str], expected: str
+) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+
+    async def run() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            with pytest.raises(TrawlError) as with_query:
+                await client.ebay.sold("x", seller="foo", exclude_seller=exclude_seller)
+            with pytest.raises(TrawlError) as seller_only_none:
+                await client.ebay.sold(None, seller="foo", exclude_seller=exclude_seller)
+            with pytest.raises(TrawlError) as seller_only_omitted:
+                await client.ebay.sold(seller="foo", exclude_seller=exclude_seller)
+            for exc_info in (with_query, seller_only_none, seller_only_omitted):
+                assert type(exc_info.value) is TrawlError
+                assert str(exc_info.value) == expected
+            assert str(seller_only_none.value) == str(with_query.value)
+            assert str(seller_only_omitted.value) == str(with_query.value)
+
+    asyncio.run(run())
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("query", "options"),
+    [
+        (None, {"exclude_seller": "two words"}),
+        (None, {"exclude_seller": "a" * 65}),
+        (None, {"exclude_seller": [f"ex{i}" for i in range(11)]}),
+        (None, {"seller": "", "exclude_seller": "two words"}),
+        (None, {"seller": " , ", "exclude_seller": "a" * 65}),
+        ("", {"exclude_seller": "two words", "category": ""}),
+    ],
+)
+def test_exclude_seller_alone_with_invalid_syntax_hits_missing_search_first(query, options) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    expected = "seller and exclude_seller narrow a search: a query or a category is still required"
+    with pytest.raises(TrawlError) as exc_info:
+        client.ebay.sold(query, **options)
+    assert type(exc_info.value) is TrawlError
+    assert str(exc_info.value) == expected
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("query", "options"),
+    [
+        (None, {"exclude_seller": "two words"}),
+        (None, {"exclude_seller": "a" * 65}),
+        (None, {"exclude_seller": [f"ex{i}" for i in range(11)]}),
+        (None, {"seller": "", "exclude_seller": "two words"}),
+        (None, {"seller": " , ", "exclude_seller": "a" * 65}),
+        ("", {"exclude_seller": "two words", "category": ""}),
+    ],
+)
+def test_async_exclude_seller_alone_with_invalid_syntax_hits_missing_search_first(
+    query, options
+) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    expected = "seller and exclude_seller narrow a search: a query or a category is still required"
+
+    async def run() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            with pytest.raises(TrawlError) as exc_info:
+                await client.ebay.sold(query, **options)
+            assert type(exc_info.value) is TrawlError
+            assert str(exc_info.value) == expected
+
+    asyncio.run(run())
+    assert seen == []
+
+
+@pytest.mark.parametrize(
     ("query", "options"),
     [
         (None, {"exclude_seller": "foo"}),

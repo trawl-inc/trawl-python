@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-14)
 
 - `ebay.sold()` takes `seller` and `exclude_seller`: sales by any of up to 10 eBay usernames,
   or by none of them, matched whole and case-insensitively. Each takes one username, a

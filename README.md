@@ -124,9 +124,12 @@ sold = client.ebay.sold(
 ### Filter by seller
 
 `seller` and `exclude_seller` take eBay usernames, one or up to 10, matched whole and
-case-insensitively. They narrow a search, so a query or a category is still needed:
+case-insensitively. `seller` works on its own (omit the query or pass `None` for every sale
+by those sellers, newest first) or with a query or category; `exclude_seller` only narrows a
+search:
 
 ```python
+all_theirs = client.ebay.sold(seller="cardshop_uk")
 theirs = client.ebay.sold("charizard", seller=["cardshop_uk", "pokevault"])
 others = client.ebay.sold("charizard", exclude_seller="cardshop_uk")
 ```
@@ -135,7 +138,8 @@ others = client.ebay.sold("charizard", exclude_seller="cardshop_uk")
 
 One call returns up to 2,000 results (`max_pages=20`). A full response carries a
 `next_cursor`: send it back as `cursor` on the same search for the next pages, until it is
-`None`. A category on its own is a search too: pass `None` as the query for every sale in it.
+`None`. A category or a seller on its own is a search too: pass `None` as the query for
+every sale in it or by those sellers.
 
 ```python
 cursor = None

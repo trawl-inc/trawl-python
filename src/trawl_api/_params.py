@@ -106,15 +106,16 @@ def seller_params(
     """The `seller` and `exclude_seller` parameters, checked as the API checks them.
 
     In the API's order, so a list it would refuse raises `TrawlError` before a request is
-    sent. They narrow a search and are not one: a query or a category is still required.
-    A name in both lists could match nothing, so that is refused too. Sent lower-cased and
-    deduplicated, which is how the API reads them anyway.
+    sent. `seller` may stand on its own as a search (no query or category);
+    `exclude_seller` only narrows one, so a query, a category or `seller` is still
+    required. A name in both lists could match nothing, so that is refused too. Sent
+    lower-cased and deduplicated, which is how the API reads them anyway.
     """
     sellers = _seller_names(seller)
     excluded = _seller_names(exclude_seller)
     if not sellers and not excluded:
         return []
-    if not searches:
+    if not searches and not sellers:
         raise TrawlError(
             "seller and exclude_seller narrow a search: a query or a category is still required"
         )

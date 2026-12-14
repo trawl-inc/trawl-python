@@ -746,10 +746,13 @@ def test_at_most_10_sellers_a_list_counted_as_the_api_counts_them() -> None:
             {"seller": "foo,bar", "exclude_seller": "BAR"},
             r"exclude_seller overlaps seller: bar",
         ),
-        (None, {"seller": "foo"}, r"a query or a category is still required"),
         (None, {"exclude_seller": "foo"}, r"a query or a category is still required"),
-        ("", {"seller": "foo", "category": ""}, r"a query or a category is still required"),
-        (None, {"seller": "foo", "category": None}, r"a query or a category is still required"),
+        ("", {"exclude_seller": "foo", "category": ""}, r"a query or a category is still required"),
+        (
+            None,
+            {"exclude_seller": "foo", "category": None},
+            r"a query or a category is still required",
+        ),
     ],
 )
 def test_a_seller_list_the_api_would_refuse_is_refused_before_it_is_sent(
@@ -837,3 +840,104 @@ def test_item_specifics_may_be_numbers_by_type_as_well() -> None:
         ("attr", "Brand:Topps"),
         ("attr", "Size:9.5"),
     ]
+
+
+# ── 0.3.1 ────────────────────────────────────────────────────────────────────
+
+
+def test_a_seller_alone_is_a_search_without_a_query_or_category() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    client.ebay.sold(None, seller="CardShop_UK")
+    client.ebay.sold(seller="CardShop_UK")
+    client.ebay.sold(
+        None,
+        seller=[" Foo ", "bar,BAZ", "foo", ""],
+        date_from="2026-10-01",
+    )
+    client.ebay.sold(None, seller="foo", exclude_seller="bar", category=None)
+    client.ebay.sold("", seller="CardShop_UK")
+    assert [r.url.params.multi_items() for r in seen] == [
+        [("seller", "cardshop_uk")],
+        [("seller", "cardshop_uk")],
+        [("seller", "foo,bar,baz"), ("date_from", "2026-10-01")],
+        [("seller", "foo"), ("exclude_seller", "bar")],
+        [("seller", "cardshop_uk")],
+    ]
+
+
+def test_async_sold_allows_seller_only_and_still_refuses_exclude_seller_only() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    expected = "seller and exclude_seller narrow a search: a query or a category is still required"
+
+    async def run():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with AsyncTrawl("sk_test", http_client=http) as client:
+            await client.ebay.sold(seller=["CardShop_UK", "pokevault"])
+            with pytest.raises(TrawlError) as exc_info:
+                await client.ebay.sold(exclude_seller="spam")
+            assert type(exc_info.value) is TrawlError
+            assert str(exc_info.value) == expected
+
+    asyncio.run(run())
+    assert [r.url.params.multi_items() for r in seen] == [[("seller", "cardshop_uk,pokevault")]]
+
+
+def test_seller_only_still_enforces_seller_validation_before_sending() -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    names = [f"seller{i}" for i in range(11)]
+    with pytest.raises(TrawlError, match=r"^seller has too many sellers \(11\) — the limit is 10$"):
+        client.ebay.sold(None, seller=names)
+    with pytest.raises(TrawlError, match=r'seller "two words" is not an eBay username'):
+        client.ebay.sold(None, seller="two words")
+    with pytest.raises(TrawlError, match=r'seller "a{65}" is not an eBay username'):
+        client.ebay.sold(None, seller="a" * 65)
+    with pytest.raises(TrawlError, match=r"exclude_seller overlaps seller: foo"):
+        client.ebay.sold(None, seller="foo", exclude_seller="FOO")
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("query", "options"),
+    [
+        (None, {"exclude_seller": "foo"}),
+        (None, {"seller": "", "exclude_seller": "foo"}),
+        (None, {"seller": " , ", "exclude_seller": "foo"}),
+        (None, {"seller": [], "exclude_seller": "foo"}),
+        ("", {"exclude_seller": "foo", "category": ""}),
+        (None, {"exclude_seller": "foo", "category": None}),
+    ],
+)
+def test_exclude_seller_alone_still_raises_identical_trawl_error(query, options) -> None:
+    handler, seen = answering(httpx.Response(200, json=samples.SOLD))
+    client = client_for(handler)
+    expected = "seller and exclude_seller narrow a search: a query or a category is still required"
+    with pytest.raises(TrawlError) as exc_info:
+        client.ebay.sold(query, **options)
+    assert type(exc_info.value) is TrawlError
+    assert str(exc_info.value) == expected
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("query", "options"),
+    [
+        (None, {}),
+        (None, {"seller": ""}),
+        (None, {"seller": " , "}),
+        (None, {"seller": []}),
+        (None, {"seller": None}),
+    ],
+)
+def test_nothing_set_sends_no_seller_and_raises_on_api_400(query, options) -> None:
+    message = "query or category is required"
+    handler, seen = answering(httpx.Response(400, json={"error": message}))
+    client = client_for(handler)
+    with pytest.raises(BadRequestError) as exc_info:
+        client.ebay.sold(query, **options)
+    assert isinstance(exc_info.value, TrawlError)
+    assert exc_info.value.status_code == 400
+    assert str(exc_info.value) == message
+    assert len(seen) == 1
+    assert seen[0].url.params.multi_items() == []

@@ -2,6 +2,13 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## 0.3.1 (unreleased)
+
+- `ebay.sold()` allows a seller-only search with `query=None` and no `category`: pass a
+  non-empty `seller` (one username or up to 10) to get every sale by those sellers, newest
+  first. `exclude_seller` on its own still raises the same `TrawlError` before anything is
+  sent.
+
 ## 0.3.0 (2026-12-14)
 
 - `ebay.sold()` takes `seller` and `exclude_seller`: sales by any of up to 10 eBay usernames,

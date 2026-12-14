@@ -47,8 +47,8 @@ def _sold_params(
     details: bool,
     cursor: str | None,
 ) -> Params:
-    # A category alone is a search (every sale in it, newest first), so an empty
-    # query is left out rather than sent; the API says when one is required.
+    # A category or a seller alone is a search (every matching sale, newest first), so an
+    # empty query is left out rather than sent; the API says when one is required.
     params: Params = optional("query", query)
     if exclude:
         params.append(("exclude", joined(exclude)))
@@ -121,16 +121,18 @@ class Ebay:
 
         Args:
             query: Words that must all appear in the listing title, in any order. May be
-                None with a `category`: every sale in the category, newest first.
+                None with a `category` or `seller`: every sale in the category or by
+                those sellers, newest first.
             exclude: Words that must not appear in the title.
             site: Marketplace: "EBAY_US" (the default), "EBAY_GB", "EBAY_FR", "EBAY_DE"
                 or "EBAY_ES".
             category: An eBay leaf category id; find ids with `categories()`.
             seller: Sales by any of these eBay sellers: one username or up to 10 (a list
-                or a comma-separated string), matched whole and case-insensitively.
-                Narrows a search, so a query or a category is still required.
+                or a comma-separated string), matched whole and case-insensitively. May
+                stand on its own (with `query=None`) or narrow a query or category.
             exclude_seller: Leaves out sales by any of these eBay sellers, up to 10, as
-                `seller` names them.
+                `seller` names them. Narrows a search, so a query, a category or
+                `seller` is still required.
             condition: One or several of "new", "used", "parts", "other".
             attr: Item specifics to match, e.g. `{"Brand": "Apple", "Grade": ["9", "10"]}`.
                 Different keys must all match; several values for one key match any.
@@ -157,7 +159,8 @@ class Ebay:
 
         Raises `TrawlError` before anything is sent for a `seller` or `exclude_seller`
         list the API would refuse: more than 10 names, a name with a space or over 64
-        characters, a name in both lists, or no query and no category.
+        characters, a name in both lists, or `exclude_seller` with no query, category or
+        `seller`.
         """
         params = _sold_params(
             query, exclude, site, category, seller, exclude_seller, condition, attr,
